@@ -1,0 +1,7 @@
+node_modules/
+myenv/
+__pycache__/
+*.keras
+*.h5
+.env
+.DS_Store
