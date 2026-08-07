@@ -1,82 +1,134 @@
 import React, { useState, useEffect } from 'react';
-import { LineChart, Line, BarChart, Bar, ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { AreaChart, Area, LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ReferenceLine } from 'recharts';
+import { io } from 'socket.io-client';
 
 function App() {
-  const [sidebarAcik, setSidebarAcik] = useState(true);
-  const [aktifMenu, setAktifMenu] = useState('gosterge_paneli');
-  const [seciliMotor, setSeciliMotor] = useState(3);
-  const [tema, setTema] = useState('dark');
-  const [sensorAkisi, setSensorAkisi] = useState([]);
-  const [olayGunlugu, setOlayGunlugu] = useState([]);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [activeMenu, setActiveMenu] = useState('dashboard');
+  const [selectedEngine, setSelectedEngine] = useState(1); 
+  const [theme, setTheme] = useState('dark');
+  
+  const [sensorStream, setSensorStream] = useState([]);
+  const [rulStream, setRulStream] = useState([]); 
+  const [eventLog, setEventLog] = useState([]);
+  const [actionTakenEngines, setActionTakenEngines] = useState([]); 
+  const [modal, setModal] = useState({ isOpen: false, title: '', message: '' });
 
-  const filoVerisi = [
-    { id: 1, rul: 142, durum: 'iyi', maxRul: 150, saat: '2,847', model: 'CFM56-7B' },
-    { id: 2, rul: 85, durum: 'iyi', maxRul: 150, saat: '1,420', model: 'CFM56-7B' },
-    { id: 3, rul: 12, durum: 'kritik', maxRul: 150, saat: '4,150', model: 'GE90-115B' },
-    { id: 4, rul: 34, durum: 'uyari', maxRul: 150, saat: '3,100', model: 'Trent XWB' },
-    { id: 5, rul: 110, durum: 'iyi', maxRul: 150, saat: '1,100', model: 'PW1000G' },
-    { id: 6, rul: 8, durum: 'kritik', maxRul: 150, saat: '5,020', model: 'GE90-115B' },
-    { id: 7, rul: 45, durum: 'uyari', maxRul: 150, saat: '2,980', model: 'Trent 7000' }
+  const [users, setUsers] = useState([
+    { id: 1, name: 'Emine Özkök', email: 'emine.ozkok@agu.edu.tr', role: 'System Administrator', location: 'Kayseri Data Center', status: 'active', lastLogin: 'Just now' },
+    { id: 2, name: 'Ahmet Yilmaz', email: 'ahmet.y@aerotwin.local', role: 'Hangar Manager', location: 'Operations Center', status: 'active', lastLogin: '10 mins ago' },
+    { id: 3, name: 'Zeynep Kaya', email: 'zeynep.k@aerotwin.local', role: 'Data Analyst', location: 'Kayseri Data Center', status: 'offline', lastLogin: '2 hours ago' }
+  ]);
+
+  const [isStaffFormOpen, setIsStaffFormOpen] = useState(false);
+  const [newStaff, setNewStaff] = useState({ name: '', email: '', role: 'Technician', location: '' });
+
+  // 248 Engines dynamic fleet for NASA FD004 Test Set
+  const [fleetData, setFleetData] = useState(
+    Array.from({ length: 248 }, (_, i) => ({
+      id: i + 1,
+      rul: 150, 
+      status: 'healthy',
+      maxRul: 150,
+      cycles: 0,
+      model: 'NASA-FD004'
+    }))
+  );
+
+  const themes = {
+    dark: { background: '#0A0A0A', sidebarBg: '#0F131D', panelBg: '#171717', lightPanel: '#262626', accent: '#A855F7', text: '#F9FAFB', textMuted: '#9CA3AF', critical: '#EF4444', warning: '#F59E0B', healthy: '#10B981', blueAccent: '#3B82F6' },
+    light: { background: '#F3F4F6', sidebarBg: '#1E293B', panelBg: '#FFFFFF', lightPanel: '#E5E7EB', accent: '#7E22CE', text: '#111827', textMuted: '#4B5563', critical: '#DC2626', warning: '#D97706', healthy: '#059669', blueAccent: '#2563EB' }
+  };
+  const colors = themes[theme];
+
+  const getStatusColor = (status) => {
+    if (status === 'critical') return colors.critical;
+    if (status === 'warning') return colors.warning;
+    return colors.healthy;
+  };
+
+  const activeEngineDetails = fleetData.find(m => m.id === selectedEngine) || { id: selectedEngine, rul: 0, status: 'healthy', maxRul: 150, cycles: 0, model: 'NASA-FD004' };
+  const healthPercentage = activeEngineDetails.maxRul > 0 ? Math.round((activeEngineDetails.rul / activeEngineDetails.maxRul) * 100) : 0;
+
+  const menuStructure = [
+    { title: 'GENERAL', items: [{ id: 'dashboard', name: 'Dashboard', icon: '🏠' }, { id: 'engines', name: 'Engines', icon: '⚙️' }, { id: 'alerts', name: 'Alerts', icon: '🚨' }, { id: 'reports', name: 'Reports', icon: '📋' }, { id: 'maintenance_plan', name: 'Maintenance Plan', icon: '📅' }] },
+    { title: 'ANALYSIS', items: [{ id: 'time_series', name: 'Time Series', icon: '📈' }, { id: 'trend_analysis', name: 'Trend Analysis', icon: '📊' }, { id: 'predictive_model', name: 'Predictive Model', icon: '🧠' }] },
+    { title: 'SYSTEM', items: [{ id: 'users', name: 'Users', icon: '👥' }, { id: 'settings', name: 'Settings', icon: '🛠️' }] }
   ];
 
-  const temalar = {
-    dark: {
-      arkaPlan: '#0A0A0A', sidebarBg: '#0F131D', panelBg: '#171717', acikPanel: '#262626',
-      vurgu: '#A855F7', yazi: '#F9FAFB', yaziPasif: '#9CA3AF',
-      kritik: '#E11D48', uyari: '#F59E0B', iyi: '#10B981', maviVurgu: '#3B82F6'
-    },
-    light: {
-      arkaPlan: '#F3F4F6', sidebarBg: '#1E293B', panelBg: '#FFFFFF', acikPanel: '#E5E7EB',
-      vurgu: '#7E22CE', yazi: '#111827', yaziPasif: '#4B5563',
-      kritik: '#DC2626', uyari: '#D97706', iyi: '#059669', maviVurgu: '#2563EB'
-    }
-  };
-  const renkler = temalar[tema];
-
-  const durumRengiGetir = (durum) => {
-    if (durum === 'kritik') return renkler.kritik;
-    if (durum === 'uyari') return renkler.uyari;
-    return renkler.iyi;
-  };
-
-  const aktifMotorDetayi = filoVerisi.find(m => m.id === seciliMotor);
-  const saglikYuzdesi = Math.round((aktifMotorDetayi.rul / aktifMotorDetayi.maxRul) * 100);
-
-  const menuYapisi = [
-    { baslik: 'GENEL', elemanlar: [{ id: 'gosterge_paneli', isim: 'Gösterge Paneli', ikon: '🏠' }, { id: 'motorlar', isim: 'Motorlar', ikon: '⚙️' }, { id: 'alarmlar', isim: 'Alarmlar', ikon: '🚨' }, { id: 'raporlar', isim: 'Raporlar', ikon: '📋' }, { id: 'bakim_plani', isim: 'Bakım Planı', ikon: '📅' }] },
-    { baslik: 'ANALİZLER', elemanlar: [{ id: 'zaman_serileri', isim: 'Zaman Serileri', ikon: '📈' }, { id: 'trend_analizi', isim: 'Trend Analizi', ikon: '📊' }, { id: 'kestirimci_model', isim: 'Kestirimci Model', ikon: '🧠' }] },
-    { baslik: 'SİSTEM', elemanlar: [{ id: 'veri_kaynaklari', isim: 'Veri Kaynakları', ikon: '🗄️' }, { id: 'kullanicilar', isim: 'Kullanıcılar', ikon: '👥' }, { id: 'ayarlar', isim: 'Ayarlar', ikon: '🛠️' }] }
-  ];
-
+  // WEBSOCKET LISTENER (Kept 'sensor_verisi' to match your Node.js backend)
   useEffect(() => {
-    setSensorAkisi([]);
-    setOlayGunlugu([{ id: 1, tip: 'iyi', mesaj: `Motor #${seciliMotor} telemetri bağlantısı kuruldu.`, zaman: new Date().toLocaleTimeString('tr-TR') }]);
-    const interval = setInterval(() => {
-      const suAn = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const sicaklik = parseFloat((1400 + Math.random() * 25).toFixed(1));
-      const basinc = parseFloat((550 + Math.random() * 12).toFixed(1));
-      const bypass = parseFloat((8.4 + Math.random() * 0.2).toFixed(2));
-      setSensorAkisi(eski => {
-        const yeni = [...eski, { zaman: suAn, sicaklik, basinc, bypass }];
-        return yeni.length > 15 ? yeni.slice(1) : yeni;
+    const socket = io('http://127.0.0.1:5000'); 
+
+    socket.on('connect', () => {
+      console.log('Node.js WebSocket Connection Successful!');
+      setEventLog([{ id: Date.now(), type: 'healthy', message: `NASA FD004 system active. AI Core is ready for inference...`, time: new Date().toLocaleTimeString('en-US', { hour12: false }) }]);
+    });
+
+    socket.on('sensor_verisi', (incomingData) => {
+      const now = new Date().toLocaleTimeString('en-US', { hour12: false });
+      
+      // MAPPING: Converting Turkish keys from backend to English for the UI
+      const formattedData = {
+        time: now,
+        temperature: incomingData.sicaklik, 
+        pressure: incomingData.basinc,       
+        bypass: incomingData.bypass        
+      };
+
+      if (incomingData.motor_id === selectedEngine) {
+          setSensorStream(prev => {
+            const current = [...prev, formattedData];
+            return current.length > 20 ? current.slice(1) : current;
+          });
+
+          setRulStream(prev => {
+             const current = [...prev, { cycle: prev.length + 1, rul: Math.round(incomingData.rul) }];
+             return current.length > 50 ? current.slice(1) : current;
+          });
+      }
+
+      setFleetData(prevFleet => {
+          const engineExists = prevFleet.find(m => m.id === incomingData.motor_id);
+          const roundedRul = Math.max(0, Math.round(incomingData.rul)); 
+          const newStatus = roundedRul <= 30 ? 'critical' : (roundedRul <= 60 ? 'warning' : 'healthy');
+
+          if (engineExists) {
+              return prevFleet.map(engine => {
+                  if (engine.id === incomingData.motor_id) {
+                      const newMaxRul = Math.max(engine.maxRul, roundedRul); 
+                      return { ...engine, rul: roundedRul, status: newStatus, maxRul: newMaxRul, cycles: engine.cycles + 1 };
+                  }
+                  return engine;
+              });
+          } else {
+              return [...prevFleet, {
+                  id: incomingData.motor_id,
+                  rul: roundedRul,
+                  status: newStatus,
+                  maxRul: Math.max(150, roundedRul),
+                  cycles: 1,
+                  model: 'NASA-FD004'
+              }];
+          }
       });
-      if (Math.random() > 0.85) {
-        setOlayGunlugu(eski => {
-          let tip = 'iyi'; let mesaj = 'Sensör verileri stabil.';
-          if (sicaklik > 1420) { tip = 'uyari'; mesaj = `T24 Sıcaklığı sınırda: ${sicaklik}°C`; } 
-          else if (basinc < 552) { tip = 'kritik'; mesaj = `Ps30 Basınç düşüşü!`; } 
-          const yeniLog = [{ id: Date.now(), tip, mesaj, zaman: suAn }, ...eski];
-          return yeniLog.slice(0, 8);
+
+      if (incomingData.rul <= 30) {
+        setEventLog(prev => {
+          const message = `Engine #${incomingData.motor_id} at Critical RUL Threshold! (${Math.round(incomingData.rul)} Cycles)`;
+          if(prev.length > 0 && prev[0].message === message) return prev;
+          return [{ id: Date.now(), type: 'critical', message, time: now }, ...prev].slice(0, 8);
         });
       }
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [seciliMotor]);
+    });
 
-  const anlikVeri = sensorAkisi.length > 0 ? sensorAkisi[sensorAkisi.length - 1] : { sicaklik: 1400, basinc: 550, bypass: 8.4 };
-  const fanDurumu = anlikVeri.bypass < 8.45 ? 'iyi' : 'uyari';
-  const kompresorDurumu = anlikVeri.basinc < 552 ? 'kritik' : 'iyi';
-  const turbinDurumu = anlikVeri.sicaklik > 1420 ? 'kritik' : (anlikVeri.sicaklik > 1415 ? 'uyari' : 'iyi');
+    return () => socket.disconnect();
+  }, [selectedEngine]);
+
+  const currentSensorData = sensorStream.length > 0 ? sensorStream[sensorStream.length - 1] : { temperature: 1400, pressure: 550, bypass: 8.4 };
+  const fanStatus = currentSensorData.bypass < 8.45 ? 'healthy' : 'warning';
+  const compressorStatus = currentSensorData.pressure < 552 ? 'critical' : 'healthy';
+  const turbineStatus = currentSensorData.temperature > 1420 ? 'critical' : (currentSensorData.temperature > 1415 ? 'warning' : 'healthy');
 
   useEffect(() => {
     const style = document.createElement('style');
@@ -85,80 +137,97 @@ function App() {
     return () => document.head.removeChild(style);
   }, []);
 
-  const Hotspot = ({ sol, ust, isim, durum }) => {
-    const renk = durum === 'kritik' ? renkler.kritik : durum === 'uyari' ? renkler.uyari : renkler.iyi;
+  const Hotspot = ({ left, top, name, status }) => {
+    const color = status === 'critical' ? colors.critical : status === 'warning' ? colors.warning : colors.healthy;
     return (
-      <div style={{ position: 'absolute', left: sol, top: ust, display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 10 }}>
-        <div style={{ color: tema === 'light' ? '#fff' : renkler.yaziPasif, fontSize: '10px', textTransform: 'uppercase', marginBottom: '4px', letterSpacing: '1px', textShadow: '0 0 5px #000' }}>{isim}</div>
+      <div style={{ position: 'absolute', left: left, top: top, display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 10 }}>
+        <div style={{ color: '#FFFFFF', backgroundColor: 'rgba(0, 0, 0, 0.7)', padding: '4px 10px', borderRadius: '12px', fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '1px', border: `1px solid ${colors.accent}`, backdropFilter: 'blur(4px)', boxShadow: '0 4px 6px rgba(0,0,0,0.5)' }}>
+          {name}
+        </div>
         <div style={{ position: 'relative', width: '16px', height: '16px' }}>
-          <div style={{ position: 'absolute', width: '100%', height: '100%', backgroundColor: renk, borderRadius: '50%', animation: durum !== 'iyi' ? 'pulseAnimation 1s infinite' : 'none', opacity: 0.4 }} />
-          <div style={{ position: 'absolute', top: '4px', left: '4px', width: '8px', height: '8px', backgroundColor: renk, borderRadius: '50%', boxShadow: `0 0 10px ${renk}` }} />
+          <div style={{ position: 'absolute', width: '100%', height: '100%', backgroundColor: color, borderRadius: '50%', animation: status !== 'healthy' ? 'pulseAnimation 1s infinite' : 'none', opacity: 0.4 }} />
+          <div style={{ position: 'absolute', top: '4px', left: '4px', width: '8px', height: '8px', backgroundColor: color, borderRadius: '50%', boxShadow: `0 0 10px ${color}` }} />
         </div>
       </div>
     );
   };
 
-  const KpiKarti = ({ baslik, deger, ikon }) => (
-    <div style={{ flex: 1, backgroundColor: renkler.panelBg, border: `1px solid ${renkler.acikPanel}`, borderRadius: '12px', padding: '15px', display: 'flex', alignItems: 'center', gap: '15px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
-      <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: tema === 'light' ? '#F1F5F9' : renkler.acikPanel, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>{ikon}</div>
+  const KpiCard = ({ title, value, icon }) => (
+    <div style={{ flex: 1, backgroundColor: colors.panelBg, border: `1px solid ${colors.lightPanel}`, borderRadius: '12px', padding: '15px', display: 'flex', alignItems: 'center', gap: '15px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
+      <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: theme === 'light' ? '#F1F5F9' : colors.lightPanel, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>{icon}</div>
       <div>
-        <div style={{ color: renkler.yaziPasif, fontSize: '11px', textTransform: 'uppercase' }}>{baslik}</div>
-        <div style={{ color: renkler.yazi, fontSize: '16px', fontWeight: 'bold' }}>{deger}</div>
+        <div style={{ color: colors.textMuted, fontSize: '11px', textTransform: 'uppercase' }}>{title}</div>
+        <div style={{ color: colors.text, fontSize: '16px', fontWeight: 'bold' }}>{value}</div>
       </div>
     </div>
   );
 
-  // 1. GÖSTERGE PANELİ (Motor listesi yok, tam ekran şov)
-  const renderGostergePaneli = () => (
+  const handleAction = (motorId) => {
+    setModal({ isOpen: true, title: 'Work Order Created', message: `Emergency maintenance work order has been logged for Engine #${motorId}.` });
+    setActionTakenEngines([...actionTakenEngines, motorId]);
+  };
+
+  const saveUser = () => {
+    if (!newStaff.name || !newStaff.email) return;
+    const userToAdd = { id: Date.now(), name: newStaff.name, email: newStaff.email, role: newStaff.role, location: newStaff.location || 'Not Specified', status: 'active', lastLogin: 'Just now' };
+    setUsers([userToAdd, ...users]);
+    setIsStaffFormOpen(false);
+    setNewStaff({ name: '', email: '', role: 'Technician', location: '' }); 
+  };
+
+  const deleteUser = (id) => {
+    setUsers(users.filter(u => u.id !== id));
+  };
+
+  const renderDashboard = () => (
     <div style={{ display: 'flex', gap: '20px', height: 'calc(100vh - 120px)' }}>
-      {/* SOL ALAN: 3D Model ve Grafikler */}
       <div style={{ flex: '3', display: 'flex', flexDirection: 'column', gap: '15px' }}>
         <div style={{ display: 'flex', gap: '15px' }}>
-          <KpiKarti baslik="Seçili Motor" deger={`Motor #${aktifMotorDetayi.id}`} ikon="⚙️" />
-          <KpiKarti baslik="Motor Modeli" deger={aktifMotorDetayi.model} ikon="🏷️" />
-          <KpiKarti baslik="Uçuş Saati" deger={`${aktifMotorDetayi.saat} sa`} ikon="⏱️" />
-          <div style={{ flex: 1, backgroundColor: renkler.panelBg, border: `1px solid ${durumRengiGetir(aktifMotorDetayi.durum)}40`, borderRadius: '12px', padding: '15px', display: 'flex', alignItems: 'center', gap: '15px', position: 'relative', overflow: 'hidden' }}>
-            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '4px', backgroundColor: durumRengiGetir(aktifMotorDetayi.durum) }} />
-            <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: `${durumRengiGetir(aktifMotorDetayi.durum)}20`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
-              {aktifMotorDetayi.durum === 'iyi' ? '✅' : aktifMotorDetayi.durum === 'uyari' ? '⚠️' : '🚨'}
+          <KpiCard title="Selected Engine" value={`Engine #${activeEngineDetails.id}`} icon="⚙️" />
+          <KpiCard title="Engine Model" value={activeEngineDetails.model} icon="🏷️" />
+          <KpiCard title="Processed Cycles" value={`${activeEngineDetails.cycles} Cycles`} icon="⏱️" />
+          <div style={{ flex: 1, backgroundColor: colors.panelBg, border: `1px solid ${getStatusColor(activeEngineDetails.status)}40`, borderRadius: '12px', padding: '15px', display: 'flex', alignItems: 'center', gap: '15px', position: 'relative', overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '4px', backgroundColor: getStatusColor(activeEngineDetails.status) }} />
+            <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: `${getStatusColor(activeEngineDetails.status)}20`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
+              {activeEngineDetails.status === 'healthy' ? '✅' : activeEngineDetails.status === 'warning' ? '⚠️' : '🚨'}
             </div>
             <div>
-              <div style={{ color: renkler.yaziPasif, fontSize: '11px', textTransform: 'uppercase' }}>Sistem Durumu</div>
-              <div style={{ color: durumRengiGetir(aktifMotorDetayi.durum), fontSize: '16px', fontWeight: 'bold', textTransform: 'capitalize' }}>{aktifMotorDetayi.durum}</div>
+              <div style={{ color: colors.textMuted, fontSize: '11px', textTransform: 'uppercase' }}>System Status</div>
+              <div style={{ color: getStatusColor(activeEngineDetails.status), fontSize: '16px', fontWeight: 'bold', textTransform: 'capitalize' }}>{activeEngineDetails.status}</div>
             </div>
           </div>
         </div>
 
-        <div style={{ flex: 1, backgroundColor: renkler.panelBg, borderRadius: '12px', border: `1px solid ${renkler.acikPanel}`, display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.2)' }}>
-          <div style={{ padding: '15px 15px 0 15px', color: renkler.vurgu, fontSize: '11px', textTransform: 'uppercase', fontWeight: 'bold', letterSpacing: '1px' }}>3D DİJİTAL İKİZ MODELİ</div>
+        <div style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '12px', border: `1px solid ${colors.lightPanel}`, display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.2)' }}>
+          <div style={{ padding: '15px 15px 0 15px', color: colors.accent, fontSize: '11px', textTransform: 'uppercase', fontWeight: 'bold', letterSpacing: '1px' }}>3D DIGITAL TWIN MODEL</div>
           <div style={{ flex: 1, position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center', backgroundImage: 'radial-gradient(circle at 50% 50%, #0d121f 0%, transparent 70%)' }}>
-            <img src="/motor.png" alt="Turbofan Motor" style={{ position: 'absolute', width: '90%', height: '90%', objectFit: 'contain', zIndex: 1, filter: 'drop-shadow(0 10px 20px rgba(0,0,0,0.8))' }} />
+            <img src="/motor.png" alt="Turbofan Engine" style={{ position: 'absolute', width: '90%', height: '90%', objectFit: 'contain', zIndex: 1, filter: 'drop-shadow(0 10px 20px rgba(0,0,0,0.8))' }} />
             <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', zIndex: 5 }}>
-              <Hotspot sol="32%" ust="40%" isim="FAN" durum={fanDurumu} />
-              <Hotspot sol="55%" ust="60%" isim="KOMPRESÖR" durum={kompresorDurumu} />
-              <Hotspot sol="78%" ust="40%" isim="TÜRBİN" durum={turbinDurumu} />
+              <Hotspot left="32%" top="40%" name="FAN" status={fanStatus} />
+              <Hotspot left="55%" top="60%" name="COMPRESSOR" status={compressorStatus} />
+              <Hotspot left="78%" top="40%" name="TURBINE" status={turbineStatus} />
             </div>
           </div>
         </div>
 
         <div style={{ display: 'flex', gap: '15px', height: '160px' }}>
           {[
-            { baslik: 'LPC Çıkış Sıcaklığı', key: 'sicaklik', renk: '#F43F5E', domain: [1390, 1430] },
-            { baslik: 'Statik Basınç', key: 'basinc', renk: renkler.maviVurgu, domain: [540, 570] },
-            { baslik: 'Bypass Oranı', key: 'bypass', renk: renkler.vurgu, domain: [8.2, 8.8] }
-          ].map((grafik, index) => (
-            <div key={index} style={{ flex: 1, backgroundColor: renkler.panelBg, borderRadius: '12px', padding: '10px 15px', border: `1px solid ${renkler.acikPanel}` }}>
+            { title: 'LPC Outlet Temp', key: 'temperature', color: '#FB923C', domain: ['auto', 'auto'] }, 
+            { title: 'Static Pressure', key: 'pressure', color: '#22D3EE', domain: ['auto', 'auto'] },           
+            { title: 'Bypass Ratio', key: 'bypass', color: '#EC4899', domain: ['auto', 'auto'] }             
+          ].map((chart, index) => (
+            <div key={index} style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '12px', padding: '10px 15px', border: `1px solid ${colors.lightPanel}` }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-                <span style={{ color: renkler.yaziPasif, fontSize: '10px', textTransform: 'uppercase' }}>{grafik.baslik}</span>
-                <span style={{ color: grafik.renk, fontSize: '12px', fontWeight: 'bold' }}>{sensorAkisi.length > 0 ? sensorAkisi[sensorAkisi.length-1][grafik.key] : '-'}</span>
+                <span style={{ color: colors.textMuted, fontSize: '10px', textTransform: 'uppercase' }}>{chart.title}</span>
+                <span style={{ color: chart.color, fontSize: '12px', fontWeight: 'bold' }}>{sensorStream.length > 0 ? Number(sensorStream[sensorStream.length-1][chart.key]).toFixed(2) : '-'}</span>
               </div>
               <div style={{ height: '110px' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={sensorAkisi} margin={{ top: 5, right: 0, left: -25, bottom: 0 }}>
-                    <XAxis dataKey="zaman" stroke={renkler.yaziPasif} fontSize={8} tickLine={false} axisLine={false} />
-                    <YAxis stroke={renkler.yaziPasif} fontSize={8} domain={grafik.domain} tickLine={false} axisLine={false} />
-                    <Tooltip contentStyle={{ backgroundColor: renkler.panelBg, border: `1px solid ${renkler.acikPanel}`, borderRadius: '8px' }} />
-                    <Line type="monotone" dataKey={grafik.key} stroke={grafik.renk} strokeWidth={2} dot={false} isAnimationActive={false} />
+                  <LineChart data={sensorStream} margin={{ top: 5, right: 0, left: -25, bottom: 0 }}>
+                    <XAxis dataKey="time" stroke={colors.textMuted} fontSize={8} tickLine={false} axisLine={false} />
+                    <YAxis stroke={colors.textMuted} fontSize={8} domain={chart.domain} tickLine={false} axisLine={false} />
+                    <Tooltip contentStyle={{ backgroundColor: colors.panelBg, border: `1px solid ${colors.lightPanel}`, borderRadius: '8px' }} />
+                    <Line type="monotone" dataKey={chart.key} stroke={chart.color} strokeWidth={2} dot={false} isAnimationActive={false} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -167,42 +236,41 @@ function App() {
         </div>
       </div>
 
-      {/* SAĞ ALAN: RUL ve Loglar */}
       <div style={{ flex: '1', display: 'flex', flexDirection: 'column', gap: '15px' }}>
-        <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '20px', border: `1px solid ${renkler.acikPanel}`, display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 10px 30px rgba(0,0,0,0.1)' }}>
-          <h3 style={{ margin: '0 0 10px 0', color: renkler.yaziPasif, fontSize: '12px', width: '100%', textAlign: 'center' }}>KALAN ÖMÜR (RUL)</h3>
+        <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '20px', border: `1px solid ${colors.lightPanel}`, display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 10px 30px rgba(0,0,0,0.1)' }}>
+          <h3 style={{ margin: '0 0 10px 0', color: colors.textMuted, fontSize: '12px', width: '100%', textAlign: 'center' }}>REMAINING USEFUL LIFE (RUL)</h3>
           <div style={{ width: '100%', height: '140px', position: 'relative' }}>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={[{ value: aktifMotorDetayi.rul }, { value: aktifMotorDetayi.maxRul - aktifMotorDetayi.rul }]} cx="50%" cy="100%" startAngle={180} endAngle={0} innerRadius={80} outerRadius={100} stroke="none" dataKey="value" isAnimationActive={true}>
-                  <Cell fill={durumRengiGetir(aktifMotorDetayi.durum)} />
-                  <Cell fill={renkler.acikPanel} />
+                <Pie data={[{ value: activeEngineDetails.rul }, { value: Math.max(0, activeEngineDetails.maxRul - activeEngineDetails.rul) }]} cx="50%" cy="100%" startAngle={180} endAngle={0} innerRadius={80} outerRadius={100} stroke="none" dataKey="value" isAnimationActive={true}>
+                  <Cell fill={getStatusColor(activeEngineDetails.status)} />
+                  <Cell fill={colors.lightPanel} />
                 </Pie>
               </PieChart>
             </ResponsiveContainer>
             <div style={{ position: 'absolute', bottom: '0', left: '0', width: '100%', textAlign: 'center' }}>
-              <div style={{ fontSize: '48px', fontWeight: '900', color: durumRengiGetir(aktifMotorDetayi.durum), lineHeight: '1' }}>{aktifMotorDetayi.rul}</div>
+              <div style={{ fontSize: '48px', fontWeight: '900', color: getStatusColor(activeEngineDetails.status), lineHeight: '1' }}>{activeEngineDetails.rul}</div>
             </div>
           </div>
-          <div style={{ width: '100%', height: '6px', backgroundColor: renkler.acikPanel, borderRadius: '4px', overflow: 'hidden', marginTop: '20px' }}>
-            <div style={{ width: `${saglikYuzdesi}%`, height: '100%', backgroundColor: durumRengiGetir(aktifMotorDetayi.durum), transition: 'width 0.5s' }} />
+          <div style={{ width: '100%', height: '6px', backgroundColor: colors.lightPanel, borderRadius: '4px', overflow: 'hidden', marginTop: '20px' }}>
+            <div style={{ width: `${Math.max(0, Math.min(100, healthPercentage))}%`, height: '100%', backgroundColor: getStatusColor(activeEngineDetails.status), transition: 'width 0.5s' }} />
           </div>
-          <div style={{ color: renkler.yaziPasif, fontSize: '11px', marginTop: '5px' }}>Sağlık Skoru: %{saglikYuzdesi}</div>
+          <div style={{ color: colors.textMuted, fontSize: '11px', marginTop: '5px' }}>Health Score: {Math.max(0, Math.min(100, healthPercentage))}%</div>
         </div>
 
-        <div style={{ flex: 1, backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '15px', border: `1px solid ${renkler.acikPanel}`, display: 'flex', flexDirection: 'column' }}>
-          <h3 style={{ margin: '0 0 10px 0', color: renkler.yaziPasif, fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
-            SİSTEM LOGLARI <span style={{ color: renkler.iyi }}>● Canlı</span>
+        <div style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '16px', padding: '15px', border: `1px solid ${colors.lightPanel}`, display: 'flex', flexDirection: 'column' }}>
+          <h3 style={{ margin: '0 0 10px 0', color: colors.textMuted, fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
+            SYSTEM LOGS <span style={{ color: colors.healthy }}>● Live</span>
           </h3>
-          <div style={{ flex: 1, overflowY: 'hidden', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {olayGunlugu.map(log => (
-              <div key={log.id} style={{ display: 'flex', gap: '8px', fontSize: '10px', paddingBottom: '8px', borderBottom: `1px solid ${renkler.acikPanel}50` }}>
-                <div style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: `${durumRengiGetir(log.tip)}20`, color: durumRengiGetir(log.tip), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  {log.tip === 'iyi' ? '✓' : log.tip === 'uyari' ? '!' : '×'}
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {eventLog.map(log => (
+              <div key={log.id} style={{ display: 'flex', gap: '8px', fontSize: '10px', paddingBottom: '8px', borderBottom: `1px solid ${colors.lightPanel}50` }}>
+                <div style={{ width: '16px', height: '16px', borderRadius: '50%', backgroundColor: `${getStatusColor(log.type)}20`, color: getStatusColor(log.type), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {log.type === 'healthy' ? '✓' : log.type === 'warning' ? '!' : '×'}
                 </div>
                 <div>
-                  <div style={{ color: renkler.yazi, marginBottom: '2px', lineHeight: '1.2' }}>{log.mesaj}</div>
-                  <div style={{ color: renkler.yaziPasif }}>{log.zaman}</div>
+                  <div style={{ color: colors.text, marginBottom: '2px', lineHeight: '1.2' }}>{log.message}</div>
+                  <div style={{ color: colors.textMuted }}>{log.time}</div>
                 </div>
               </div>
             ))}
@@ -212,69 +280,82 @@ function App() {
     </div>
   );
 
-  // 2. MOTORLAR (Filodaki tüm motorları seçme ekranı)
-  const renderMotorlar = () => (
+  const renderEngines = () => (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
-      {filoVerisi.map(motor => (
-        <div key={motor.id} onClick={() => { setSeciliMotor(motor.id); setAktifMenu('gosterge_paneli'); }} 
-             style={{ backgroundColor: renkler.panelBg, border: `1px solid ${renkler.acikPanel}`, borderRadius: '16px', padding: '20px', cursor: 'pointer', transition: 'transform 0.2s', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: `1px solid ${renkler.acikPanel}`, paddingBottom: '10px', marginBottom: '15px' }}>
-            <h3 style={{ margin: 0, fontSize: '18px' }}>Motor #{motor.id}</h3>
-            <span style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: durumRengiGetir(motor.durum), boxShadow: `0 0 10px ${durumRengiGetir(motor.durum)}` }}></span>
+      {fleetData.map(engine => (
+        <div key={engine.id} onClick={() => { setSelectedEngine(engine.id); setActiveMenu('dashboard'); setSensorStream([]); setRulStream([]); }} 
+             style={{ backgroundColor: colors.panelBg, border: `1px solid ${colors.lightPanel}`, borderRadius: '16px', padding: '20px', cursor: 'pointer', transition: 'transform 0.2s', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: `1px solid ${colors.lightPanel}`, paddingBottom: '10px', marginBottom: '15px' }}>
+            <h3 style={{ margin: 0, fontSize: '18px' }}>Engine #{engine.id}</h3>
+            <span style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: getStatusColor(engine.status), boxShadow: `0 0 10px ${getStatusColor(engine.status)}` }}></span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: renkler.yaziPasif, fontSize: '13px', marginBottom: '5px' }}><span>Model:</span> <span style={{ color: renkler.yazi }}>{motor.model}</span></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: renkler.yaziPasif, fontSize: '13px', marginBottom: '5px' }}><span>Uçuş Saati:</span> <span style={{ color: renkler.yazi }}>{motor.saat}</span></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: renkler.yaziPasif, fontSize: '13px', marginTop: '15px', paddingTop: '10px', borderTop: `1px solid ${renkler.acikPanel}50` }}>
-            <span>Kalan Ömür (RUL):</span> <span style={{ color: durumRengiGetir(motor.durum), fontWeight: 'bold', fontSize: '16px' }}>{motor.rul} Cycle</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: colors.textMuted, fontSize: '13px', marginBottom: '5px' }}><span>Model:</span> <span style={{ color: colors.text }}>{engine.model}</span></div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: colors.textMuted, fontSize: '13px', marginBottom: '5px' }}><span>Processed Cycles:</span> <span style={{ color: colors.text }}>{engine.cycles} Cycles</span></div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: colors.textMuted, fontSize: '13px', marginTop: '15px', paddingTop: '10px', borderTop: `1px solid ${colors.lightPanel}50` }}>
+            <span>Remaining Useful Life (RUL):</span> <span style={{ color: getStatusColor(engine.status), fontWeight: 'bold', fontSize: '16px' }}>{engine.rul}</span>
           </div>
         </div>
       ))}
     </div>
   );
 
-  // 3. ALARMLAR (Sadece durumu kritik/uyarı olanlar)
-  const renderAlarmlar = () => {
-    const riskliMotorlar = filoVerisi.filter(m => m.durum === 'kritik' || m.durum === 'uyari');
+  const renderAlerts = () => {
+    const atRiskEngines = fleetData.filter(m => m.status === 'critical' || m.status === 'warning');
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-        {riskliMotorlar.map(motor => (
-          <div key={motor.id} style={{ backgroundColor: `${durumRengiGetir(motor.durum)}15`, border: `1px solid ${durumRengiGetir(motor.durum)}`, borderRadius: '12px', padding: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-              <div style={{ fontSize: '32px' }}>{motor.durum === 'kritik' ? '🚨' : '⚠️'}</div>
-              <div>
-                <h3 style={{ margin: '0 0 5px 0', color: durumRengiGetir(motor.durum) }}>Motor #{motor.id} - Acil Bakım Uyarısı</h3>
-                <p style={{ margin: 0, color: renkler.yaziPasif, fontSize: '14px' }}>RUL Değeri kritik seviyeye ({motor.rul} Cycle) inmiştir. Derhal uçuş planından çıkarılmalı ve hangara alınmalıdır.</p>
+        {atRiskEngines.length === 0 ? (
+          <div style={{ color: colors.healthy, textAlign: 'center', padding: '40px', backgroundColor: colors.panelBg, borderRadius: '12px' }}>There are currently no engines at critical levels.</div>
+        ) : (
+          atRiskEngines.map(engine => {
+            const isActionTaken = actionTakenEngines.includes(engine.id);
+            const cardColor = isActionTaken ? colors.healthy : getStatusColor(engine.status);
+            return (
+              <div key={engine.id} style={{ backgroundColor: colors.panelBg, border: `1px solid ${colors.lightPanel}`, borderLeft: `6px solid ${cardColor}`, borderRadius: '12px', padding: '25px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', transition: 'all 0.3s' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+                  <div style={{ width: '50px', height: '50px', borderRadius: '12px', backgroundColor: `${cardColor}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px' }}>
+                    {isActionTaken ? '🛠️' : (engine.status === 'critical' ? '🚨' : '⚠️')}
+                  </div>
+                  <div>
+                    <h3 style={{ margin: '0 0 5px 0', color: colors.text }}>
+                      Engine #{engine.id} - <span style={{ color: cardColor }}>{isActionTaken ? 'Maintenance Initiated' : 'Emergency Maintenance Alert'}</span>
+                    </h3>
+                    <p style={{ margin: 0, color: colors.textMuted, fontSize: '14px' }}>
+                      {isActionTaken ? 'Work order dispatched to the technical team and engine removed from flight plan.' : `RUL has dropped to a critical level (${engine.rul} Cycles). Must be immediately removed from flight plan and taken to the hangar.`}
+                    </p>
+                  </div>
+                </div>
+                <button onClick={() => handleAction(engine.id)} disabled={isActionTaken} style={{ backgroundColor: isActionTaken ? 'transparent' : `${cardColor}10`, color: isActionTaken ? colors.healthy : cardColor, border: `1px solid ${isActionTaken ? colors.healthy : cardColor}`, padding: '10px 20px', borderRadius: '8px', fontWeight: 'bold', cursor: isActionTaken ? 'not-allowed' : 'pointer', transition: '0.3s' }}>
+                  {isActionTaken ? '✓ Team Dispatched' : 'Take Action'}
+                </button>
               </div>
-            </div>
-            <button style={{ backgroundColor: durumRengiGetir(motor.durum), color: '#000', border: 'none', padding: '10px 20px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Aksiyon Al</button>
-          </div>
-        ))}
+            );
+          })
+        )}
       </div>
     );
   };
 
-  // 4. RAPORLAR
-  const renderRaporlar = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}` }}>
-      <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>📋 Filo Genel Durum Raporu</h2>
+  const renderReports = () => (
+    <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${colors.lightPanel}` }}>
+      <h2 style={{ color: colors.accent, margin: '0 0 20px 0' }}>📋 Fleet Status Report</h2>
       <div style={{ display: 'flex', gap: '20px', marginBottom: '30px' }}>
-        <KpiKarti baslik="Toplam Motor" deger={filoVerisi.length} ikon="✈️" />
-        <KpiKarti baslik="Kritik Motor Sayısı" deger={filoVerisi.filter(m=>m.durum==='kritik').length} ikon="🚨" />
-        <KpiKarti baslik="Ortalama RUL" deger={`${Math.round(filoVerisi.reduce((a,b)=>a+b.rul,0)/filoVerisi.length)} C`} ikon="🔋" />
+        <KpiCard title="Total Engines" value={fleetData.length} icon="✈️" />
+        <KpiCard title="Critical Engines" value={fleetData.filter(m=>m.status==='critical').length} icon="🚨" />
+        <KpiCard title="Average RUL" value={`${Math.round(fleetData.reduce((a,b)=>a+b.rul,0)/fleetData.length)} C`} icon="🔋" />
       </div>
       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
         <thead>
-          <tr style={{ borderBottom: `2px solid ${renkler.acikPanel}`, color: renkler.yaziPasif }}>
-            <th style={{ padding: '15px' }}>Motor ID</th><th style={{ padding: '15px' }}>Durum</th><th style={{ padding: '15px' }}>RUL</th><th style={{ padding: '15px' }}>Öneri</th>
+          <tr style={{ borderBottom: `2px solid ${colors.lightPanel}`, color: colors.textMuted }}>
+            <th style={{ padding: '15px' }}>Engine ID</th><th style={{ padding: '15px' }}>Status</th><th style={{ padding: '15px' }}>RUL</th><th style={{ padding: '15px' }}>Recommendation</th>
           </tr>
         </thead>
         <tbody>
-          {[...filoVerisi].sort((a,b)=>a.rul-b.rul).map(motor => (
-            <tr key={motor.id} style={{ borderBottom: `1px solid ${renkler.acikPanel}50` }}>
-              <td style={{ padding: '15px', fontWeight: 'bold' }}>Motor #{motor.id}</td>
-              <td style={{ padding: '15px', color: durumRengiGetir(motor.durum), fontWeight: 'bold', textTransform: 'uppercase' }}>{motor.durum}</td>
-              <td style={{ padding: '15px' }}>{motor.rul}</td>
-              <td style={{ padding: '15px', color: renkler.yaziPasif }}>{motor.durum === 'iyi' ? 'Operasyona Devam' : 'Bakım Planlanmalı'}</td>
+          {[...fleetData].sort((a,b)=>a.rul-b.rul).slice(0, 50).map(engine => ( 
+            <tr key={engine.id} style={{ borderBottom: `1px solid ${colors.lightPanel}50` }}>
+              <td style={{ padding: '15px', fontWeight: 'bold' }}>Engine #{engine.id}</td>
+              <td style={{ padding: '15px', color: getStatusColor(engine.status), fontWeight: 'bold', textTransform: 'uppercase' }}>{engine.status}</td>
+              <td style={{ padding: '15px' }}>{engine.rul}</td>
+              <td style={{ padding: '15px', color: colors.textMuted }}>{engine.status === 'healthy' ? 'Continue Operation' : 'Plan Maintenance'}</td>
             </tr>
           ))}
         </tbody>
@@ -282,238 +363,213 @@ function App() {
     </div>
   );
 
-  // 5. BAKIM PLANI
-  const renderBakimPlani = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}` }}>
-      <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>📅 Yaklaşan Bakım Takvimi</h2>
-      <div style={{ borderLeft: `2px solid ${renkler.acikPanel}`, marginLeft: '20px', paddingLeft: '20px' }}>
+  const renderMaintenancePlan = () => (
+    <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${colors.lightPanel}` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' }}>
+        <h2 style={{ color: colors.accent, margin: 0 }}>📅 Upcoming Maintenance Schedule</h2>
+        <button onClick={() => setModal({ isOpen: true, title: 'Module Pending', message: 'New maintenance log form module is being integrated into the interface.' })} style={{ backgroundColor: colors.blueAccent, color: '#fff', border: 'none', padding: '10px 20px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
+          + Add New Maintenance
+        </button>
+      </div>
+      <div style={{ borderLeft: `2px solid ${colors.lightPanel}`, marginLeft: '20px', paddingLeft: '20px' }}>
         <div style={{ position: 'relative', marginBottom: '30px' }}>
-          <div style={{ position: 'absolute', left: '-27px', top: '0', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: renkler.kritik }}></div>
-          <h4 style={{ margin: '0 0 5px 0', color: renkler.yazi }}>05 Haziran 2026 - Hangar A</h4>
-          <p style={{ margin: 0, color: renkler.yaziPasif, fontSize: '14px' }}>Motor #6 - Acil Türbin İncelemesi (RUL: 8)</p>
-        </div>
-        <div style={{ position: 'relative', marginBottom: '30px' }}>
-          <div style={{ position: 'absolute', left: '-27px', top: '0', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: renkler.kritik }}></div>
-          <h4 style={{ margin: '0 0 5px 0', color: renkler.yazi }}>08 Haziran 2026 - Hangar B</h4>
-          <p style={{ margin: 0, color: renkler.yaziPasif, fontSize: '14px' }}>Motor #3 - Kompresör Parça Değişimi (RUL: 12)</p>
-        </div>
-        <div style={{ position: 'relative' }}>
-          <div style={{ position: 'absolute', left: '-27px', top: '0', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: renkler.uyari }}></div>
-          <h4 style={{ margin: '0 0 5px 0', color: renkler.yazi }}>15 Haziran 2026 - Hangar A</h4>
-          <p style={{ margin: 0, color: renkler.yaziPasif, fontSize: '14px' }}>Motor #4 - Rutin Sensör Kalibrasyonu (RUL: 34)</p>
+          <div style={{ position: 'absolute', left: '-27px', top: '0', width: '12px', height: '12px', borderRadius: '50%', backgroundColor: colors.critical }}></div>
+          <h4 style={{ margin: '0 0 5px 0', color: colors.text }}>June 05, 2026 - Hangar A</h4>
+          <p style={{ margin: 0, color: colors.textMuted, fontSize: '14px' }}>Engine #6 - Urgent Turbine Inspection (RUL: 8)</p>
         </div>
       </div>
     </div>
   );
 
-  // 6. ZAMAN SERİLERİ (Sahte uzun vadeli RUL düşüş trendi)
-  const renderZamanSerileri = () => {
-    const data = Array.from({length: 50}, (_, i) => ({ cycle: i*3, rul: 150 - (i*3) + (Math.random()*5 - 2.5) }));
+  const renderTimeSeries = () => {
+    const chartData = rulStream.length > 0 ? rulStream : [{ cycle: 0, rul: activeEngineDetails.rul }];
+    
     return (
-      <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}`, height: '400px' }}>
-        <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>📈 Kalan Ömür Düşüş Eğrisi (Örnek Uçuş Serisi)</h2>
-        <ResponsiveContainer width="100%" height="80%">
-          <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" stroke={renkler.acikPanel} />
-            <XAxis dataKey="cycle" stroke={renkler.yaziPasif} />
-            <YAxis stroke={renkler.yaziPasif} />
-            <Tooltip contentStyle={{ backgroundColor: renkler.panelBg, border: `1px solid ${renkler.acikPanel}` }} />
-            <Line type="monotone" dataKey="rul" stroke={renkler.maviVurgu} strokeWidth={3} dot={false} />
-          </LineChart>
-        </ResponsiveContainer>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: 'calc(100vh - 130px)' }}>
+        <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${colors.lightPanel}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 10px 30px rgba(0,0,0,0.15)' }}>
+          <div>
+            <h2 style={{ color: colors.text, margin: '0 0 8px 0', fontSize: '24px', fontWeight: '900', letterSpacing: '1px', textTransform: 'uppercase' }}>
+              🛫 RUL Degradation Projection
+            </h2>
+            <p style={{ color: colors.textMuted, margin: 0, fontSize: '14px' }}>Estimated engine life (RUL) degradation curve over flight cycles.</p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <span style={{ color: colors.textMuted, fontSize: '13px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '1px' }}>Analyzed Engine:</span>
+            <select 
+              value={selectedEngine}
+              onChange={(e) => { setSelectedEngine(Number(e.target.value)); setRulStream([]); }}
+              style={{ backgroundColor: colors.lightPanel, color: colors.text, border: `1px solid ${colors.accent}`, padding: '12px 35px 12px 15px', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px', outline: 'none', maxWidth: '200px' }}
+            >
+              {fleetData.map(engine => (
+                <option key={engine.id} value={engine.id}>Engine #{engine.id}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '20px' }}>
+          <div style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '12px', padding: '20px', border: `1px solid ${colors.lightPanel}`, borderLeft: `4px solid ${getStatusColor(activeEngineDetails.status)}` }}>
+            <div style={{ color: colors.textMuted, fontSize: '11px', textTransform: 'uppercase', marginBottom: '5px' }}>Current System Status</div>
+            <div style={{ color: getStatusColor(activeEngineDetails.status), fontSize: '20px', fontWeight: 'bold', textTransform: 'capitalize' }}>{activeEngineDetails.status}</div>
+          </div>
+          <div style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '12px', padding: '20px', border: `1px solid ${colors.lightPanel}` }}>
+            <div style={{ color: colors.textMuted, fontSize: '11px', textTransform: 'uppercase', marginBottom: '5px' }}>Current RUL</div>
+            <div style={{ color: colors.text, fontSize: '20px', fontWeight: 'bold', fontFamily: 'monospace' }}>{activeEngineDetails.rul} <span style={{fontSize:'12px', color:colors.textMuted}}>Cycles</span></div>
+          </div>
+        </div>
+
+        <div style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${colors.lightPanel}`, display: 'flex', flexDirection: 'column', boxShadow: '0 4px 20px rgba(0,0,0,0.1)' }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 40 }}>
+              <defs>
+                <linearGradient id="colorRul" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor={colors.accent} stopOpacity={0.5}/>
+                  <stop offset="95%" stopColor={colors.accent} stopOpacity={0.0}/>
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke={colors.lightPanel} vertical={false} />
+              <XAxis dataKey="cycle" stroke={colors.textMuted} fontSize={12} tickLine={false} axisLine={false} tickMargin={12} minTickGap={25} label={{ value: 'Flight Cycle', position: 'bottom', offset: 20, fill: colors.textMuted, fontSize: 13, fontWeight: 'bold' }} />
+              <YAxis stroke={colors.textMuted} fontSize={12} domain={['auto', 'auto']} tickLine={false} axisLine={false} tickMargin={10} label={{ value: 'Remaining Useful Life (RUL)', angle: -90, position: 'insideLeft', offset: -10, fill: colors.textMuted, fontSize: 13, fontWeight: 'bold' }} />
+              <Tooltip contentStyle={{ backgroundColor: colors.panelBg, border: `1px solid ${colors.lightPanel}`, borderRadius: '12px' }} itemStyle={{ fontWeight: 'bold', color: colors.accent }} />
+              <ReferenceLine y={30} stroke={colors.critical} strokeDasharray="5 5" label={{ position: 'top', value: 'CRITICAL MAINTENANCE THRESHOLD (30)', fill: colors.critical, fontSize: 11, fontWeight: 'bold' }} />
+              <Area type="monotone" dataKey="rul" stroke={colors.accent} strokeWidth={4} fillOpacity={1} fill="url(#colorRul)" activeDot={{ r: 8, strokeWidth: 0, fill: '#fff', stroke: colors.accent }} isAnimationActive={false} />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
       </div>
     );
   };
 
-  // 7. TREND ANALİZİ
-  const renderTrendAnalizi = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}`, height: '400px' }}>
-      <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>📊 Filo Sağlık Dağılımı</h2>
-      <ResponsiveContainer width="100%" height="80%">
-        <BarChart data={[{isim:'İyi', sayi:3}, {isim:'Uyarı', sayi:2}, {isim:'Kritik', sayi:2}]}>
-          <CartesianGrid strokeDasharray="3 3" stroke={renkler.acikPanel} />
-          <XAxis dataKey="isim" stroke={renkler.yaziPasif} />
-          <YAxis stroke={renkler.yaziPasif} />
-          <Tooltip cursor={{fill: renkler.acikPanel}} contentStyle={{ backgroundColor: renkler.panelBg }} />
-          <Bar dataKey="sayi" fill={renkler.vurgu} radius={[8, 8, 0, 0]} />
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-
-  // 8. KESTİRİMCİ MODEL
-  const renderKestirimciModel = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '40px', border: `1px solid ${renkler.acikPanel}`, height: 'calc(100vh - 160px)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ fontSize: '64px', marginBottom: '20px' }}>🧠</div>
-      <h2 style={{ color: renkler.vurgu, fontSize: '32px', margin: '0 0 10px 0' }}>LSTM Yapay Zeka Modeli Aktif</h2>
-      <p style={{ color: renkler.yaziPasif, fontSize: '16px', maxWidth: '600px', textAlign: 'center', lineHeight: '1.6' }}>
-        Sistem şu anda literatür standartlarına uygun olarak tasarlanmış <b>128-64 Nöronlu Çift Katmanlı LSTM</b> mimarisi üzerinden tahminleme yapmaktadır. 
-      </p>
-      <div style={{ marginTop: '40px', display: 'flex', gap: '30px' }}>
-         <div style={{ backgroundColor: tema==='light'?'#F8FAFC':'#0A0A0A', padding: '20px 40px', borderRadius: '12px', border: `1px solid ${renkler.iyi}50`, textAlign: 'center' }}>
-            <div style={{ color: renkler.yaziPasif, fontSize: '12px', textTransform: 'uppercase' }}>Test Seti Başarımı (MAE)</div>
-            <div style={{ color: renkler.iyi, fontSize: '48px', fontWeight: '900' }}>18.41</div>
-         </div>
-         <div style={{ backgroundColor: tema==='light'?'#F8FAFC':'#0A0A0A', padding: '20px 40px', borderRadius: '12px', border: `1px solid ${renkler.maviVurgu}50`, textAlign: 'center' }}>
-            <div style={{ color: renkler.yaziPasif, fontSize: '12px', textTransform: 'uppercase' }}>Sensör Boyutu</div>
-            <div style={{ color: renkler.maviVurgu, fontSize: '48px', fontWeight: '900' }}>21 Değişken</div>
-         </div>
-      </div>
-    </div>
-  );
-
-  // 9. VERİ KAYNAKLARI
-  const renderVeriKaynaklari = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}` }}>
-      <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>🗄️ Eğitim Veri Seti Detayları</h2>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
-        <div style={{ padding: '20px', border: `1px solid ${renkler.acikPanel}`, borderRadius: '12px' }}>
-          <h3 style={{ margin: '0 0 10px 0', color: renkler.yazi }}>NASA C-MAPSS FD004</h3>
-          <p style={{ color: renkler.yaziPasif, fontSize: '14px', lineHeight: '1.6' }}>Sistem modeli, ticari uçak turbofan motorlarının simülasyonunu içeren en zorlu veri setlerinden biri olan FD004 üzerinde eğitilmiştir.</p>
+  const renderTrendAnalysis = () => {
+    const barData = [
+      { name: 'Operational (Healthy)', count: fleetData.filter(m => m.status === 'healthy').length, colorId: 'url(#colorHealthy)', strokeColor: colors.healthy },
+      { name: 'Under Surveillance (Warning)', count: fleetData.filter(m => m.status === 'warning').length, colorId: 'url(#colorWarning)', strokeColor: colors.warning },
+      { name: 'AOG / Hangar (Critical)', count: fleetData.filter(m => m.status === 'critical').length, colorId: 'url(#colorCritical)', strokeColor: colors.critical }
+    ];
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: 'calc(100vh - 130px)' }}>
+        <div style={{ display: 'flex', gap: '20px' }}>
+          <KpiCard title="Total Monitored Engines" value={fleetData.length} icon="⚙️" />
+          <KpiCard title="Urgent Maintenance Required" value={fleetData.filter(m => m.status === 'critical').length} icon="🚨" />
+          <KpiCard title="Average Fleet Life" value={`${Math.round(fleetData.reduce((a,b)=>a+b.rul,0)/fleetData.length)} Cycles`} icon="🔋" />
         </div>
-        <div style={{ padding: '20px', border: `1px solid ${renkler.acikPanel}`, borderRadius: '12px' }}>
-          <h3 style={{ margin: '0 0 10px 0', color: renkler.yazi }}>Operasyon Koşulları</h3>
-          <ul style={{ color: renkler.yaziPasif, fontSize: '14px', lineHeight: '1.6', margin: 0, paddingLeft: '20px' }}>
-            <li>Arıza Modları: 2 Farklı Mod</li>
-            <li>Uçuş Koşulları: 6 Farklı İrtifa/Hız</li>
-            <li>Veri Tipi: Çok değişkenli zaman serisi</li>
-          </ul>
+        <div style={{ flex: 1, backgroundColor: colors.panelBg, borderRadius: '16px', padding: '35px', border: `1px solid ${colors.lightPanel}`, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ marginBottom: '30px', textAlign: 'center' }}>
+            <h3 style={{ margin: '0 0 10px 0', color: colors.text, fontSize: '22px', fontWeight: '800', letterSpacing: '3px', textTransform: 'uppercase' }}>FLEET HEALTH PROFILE</h3>
+          </div>
+          <div style={{ flex: 1, padding: '0 20px' }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={barData} margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
+                <defs>
+                  <linearGradient id="colorHealthy" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={colors.healthy} stopOpacity={0.8}/><stop offset="95%" stopColor={colors.healthy} stopOpacity={0.1}/></linearGradient>
+                  <linearGradient id="colorWarning" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={colors.warning} stopOpacity={0.8}/><stop offset="95%" stopColor={colors.warning} stopOpacity={0.1}/></linearGradient>
+                  <linearGradient id="colorCritical" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={colors.critical} stopOpacity={0.8}/><stop offset="95%" stopColor={colors.critical} stopOpacity={0.1}/></linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke={colors.lightPanel} vertical={false} />
+                <XAxis dataKey="name" stroke={colors.textMuted} fontSize={14} fontWeight="600" tickLine={false} axisLine={false} tickMargin={15} />
+                <YAxis stroke={colors.textMuted} fontSize={14} tickLine={false} axisLine={false} allowDecimals={false} />
+                <Tooltip cursor={{ fill: `${colors.lightPanel}30` }} contentStyle={{ backgroundColor: colors.panelBg, border: `1px solid ${colors.lightPanel}`, borderRadius: '12px' }} />
+                <Bar dataKey="count" radius={[8, 8, 0, 0]} maxBarSize={160}>
+                  {barData.map((entry, index) => <Cell key={`cell-${index}`} fill={entry.colorId} stroke={entry.strokeColor} strokeWidth={2} /> )}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
-  // 10. KULLANICILAR
-  const renderKullanicilar = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}` }}>
-      <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>👥 Yetkili Personel</h2>
-      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-        <thead>
-          <tr style={{ borderBottom: `2px solid ${renkler.acikPanel}`, color: renkler.yaziPasif }}>
-            <th style={{ padding: '15px' }}>İsim</th><th style={{ padding: '15px' }}>Rol</th><th style={{ padding: '15px' }}>Lokasyon / Departman</th><th style={{ padding: '15px' }}>Durum</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr style={{ borderBottom: `1px solid ${renkler.acikPanel}50` }}>
-            <td style={{ padding: '15px', color: renkler.yazi, fontWeight: 'bold' }}>Emine Özkök</td>
-            <td style={{ padding: '15px', color: renkler.vurgu, fontWeight: 'bold' }}>Sistem Yöneticisi / Geliştirici</td>
-            <td style={{ padding: '15px', color: renkler.yaziPasif }}>Kayseri Veri Merkezi / Bilgisayar Mühendisliği</td>
-            <td style={{ padding: '15px', color: renkler.iyi }}>● Aktif</td>
-          </tr>
-          <tr style={{ borderBottom: `1px solid ${renkler.acikPanel}50` }}>
-            <td style={{ padding: '15px', color: renkler.yazi, fontWeight: 'bold' }}>Bakım Teknisyeni #1</td>
-            <td style={{ padding: '15px', color: renkler.yaziPasif }}>Hangar Sorumlusu</td>
-            <td style={{ padding: '15px', color: renkler.yaziPasif }}>Operasyon Merkezi</td>
-            <td style={{ padding: '15px', color: renkler.yaziPasif }}>○ Çevrimdışı</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  );
-
-  // 11. AYARLAR
-  const renderAyarlar = () => (
-    <div style={{ backgroundColor: renkler.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${renkler.acikPanel}`, maxWidth: '600px' }}>
-      <h2 style={{ color: renkler.vurgu, margin: '0 0 20px 0' }}>🛠️ Sistem Konfigürasyonu</h2>
-      
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 0', borderBottom: `1px solid ${renkler.acikPanel}` }}>
+  const renderPredictiveModel = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: 'calc(100vh - 130px)' }}>
+      <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '25px 30px', border: `1px solid ${colors.lightPanel}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <div style={{ fontWeight: 'bold', color: renkler.yazi }}>Arayüz Teması</div>
-          <div style={{ fontSize: '13px', color: renkler.yaziPasif }}>Karanlık ve aydınlık mod arasında geçiş yapın.</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px', marginBottom: '8px' }}>
+            <div style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: colors.healthy, animation: 'pulseAnimation 2s infinite', boxShadow: `0 0 15px ${colors.healthy}` }}></div>
+            <h2 style={{ color: colors.text, fontSize: '22px', fontWeight: '800', letterSpacing: '2px', margin: 0, textTransform: 'uppercase' }}>Aero-Twin AI Core</h2>
+          </div>
+          <p style={{ color: colors.textMuted, fontSize: '14px', margin: 0 }}>Model is active in "Inference" mode. Predictions are processed in real-time.</p>
         </div>
-        <button onClick={() => setTema(tema === 'dark' ? 'light' : 'dark')} style={{ backgroundColor: renkler.vurgu, color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
-          {tema === 'dark' ? '☀️ Light Moda Geç' : '🌙 Dark Moda Geç'}
-        </button>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ color: colors.accent, fontSize: '16px', fontWeight: 'bold', fontFamily: 'monospace', padding: '6px 12px', backgroundColor: `${colors.accent}15`, borderRadius: '8px', border: `1px solid ${colors.accent}40` }}>v2.4 (LSTM_KMEANS)</div>
+        </div>
       </div>
+    </div>
+  );
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 0', borderBottom: `1px solid ${renkler.acikPanel}` }}>
+  const renderUsers = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: 'calc(100vh - 130px)' }}>
+      <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${colors.lightPanel}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <div style={{ fontWeight: 'bold', color: renkler.yazi }}>Kritik Durum E-posta Bildirimleri</div>
-          <div style={{ fontSize: '13px', color: renkler.yaziPasif }}>RUL 20 cycle altına düştüğünde teknisyene mail atar.</div>
+          <h2 style={{ color: colors.text, margin: '0 0 8px 0', fontSize: '26px', fontWeight: '900', letterSpacing: '-0.5px' }}>Authorized Personnel Management</h2>
         </div>
-        <div style={{ backgroundColor: renkler.iyi, color: '#000', padding: '4px 12px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold' }}>Açık</div>
       </div>
+    </div>
+  );
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 0' }}>
-        <div>
-          <div style={{ fontWeight: 'bold', color: renkler.yazi }}>MongoDB Atlas Senkronizasyonu</div>
-          <div style={{ fontSize: '13px', color: renkler.yaziPasif }}>Backend veri tabanı bağlantı durumu.</div>
-        </div>
-        <div style={{ color: renkler.maviVurgu, fontSize: '14px', fontWeight: 'bold' }}>Bağlanıyor...</div>
-      </div>
+  const renderSettings = () => (
+    <div style={{ backgroundColor: colors.panelBg, borderRadius: '16px', padding: '30px', border: `1px solid ${colors.lightPanel}`, maxWidth: '800px' }}>
+      <h2 style={{ color: colors.accent, margin: '0 0 20px 0' }}>🛠️ System Configuration</h2>
+      <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} style={{ backgroundColor: colors.accent, color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
+        {theme === 'dark' ? '☀️ Switch to Light Mode' : '🌙 Switch to Dark Mode'}
+      </button>
     </div>
   );
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', backgroundColor: renkler.arkaPlan, color: renkler.yazi, fontFamily: '"SF Pro Display", -apple-system, sans-serif', transition: 'background-color 0.3s' }}>
+    <div style={{ display: 'flex', minHeight: '100vh', backgroundColor: colors.background, color: colors.text, fontFamily: '"SF Pro Display", -apple-system, sans-serif' }}>
       
-      {/* AÇILIR KAPANIR YAN PANEL (SIDEBAR) */}
-      <div style={{ width: sidebarAcik ? '260px' : '80px', backgroundColor: renkler.sidebarBg, borderRight: `1px solid ${renkler.acikPanel}`, transition: 'width 0.3s ease', display: 'flex', flexDirection: 'column', zIndex: 100 }}>
-        
-        <div style={{ height: '80px', display: 'flex', alignItems: 'center', justifyContent: sidebarAcik ? 'space-between' : 'center', padding: '0 20px', borderBottom: `1px solid ${renkler.acikPanel}` }}>
-          {sidebarAcik && (
+      {/* Sidebar */}
+      <div style={{ width: isSidebarOpen ? '260px' : '80px', backgroundColor: colors.sidebarBg, borderRight: `1px solid ${colors.lightPanel}`, transition: 'width 0.3s ease', display: 'flex', flexDirection: 'column', zIndex: 100 }}>
+        <div style={{ height: '80px', display: 'flex', alignItems: 'center', justifyContent: isSidebarOpen ? 'space-between' : 'center', padding: '0 20px', borderBottom: `1px solid ${colors.lightPanel}` }}>
+          {isSidebarOpen && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: `linear-gradient(135deg, ${renkler.vurgu}, #4C1D95)`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', color: '#fff' }}>🚀</div>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: `linear-gradient(135deg, ${colors.accent}, #4C1D95)`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', color: '#fff' }}>🚀</div>
               <h2 style={{ margin: 0, fontSize: '18px', fontWeight: '800', letterSpacing: '1px', color: '#fff' }}>AERO-TWIN</h2>
             </div>
           )}
-          <button onClick={() => setSidebarAcik(!sidebarAcik)} style={{ background: 'transparent', border: 'none', color: '#9CA3AF', cursor: 'pointer', fontSize: '20px', padding: '5px' }}>☰</button>
+          <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} style={{ background: 'transparent', border: 'none', color: '#9CA3AF', cursor: 'pointer', fontSize: '20px' }}>☰</button>
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px 0' }}>
-          {menuYapisi.map((grup, index) => (
+          {menuStructure.map((group, index) => (
             <div key={index} style={{ marginBottom: '25px' }}>
-              {sidebarAcik && <div style={{ padding: '0 25px', marginBottom: '10px', fontSize: '11px', color: '#6B7280', fontWeight: 'bold', letterSpacing: '1.5px' }}>{grup.baslik}</div>}
-              {grup.elemanlar.map(eleman => (
-                <div key={eleman.id} onClick={() => setAktifMenu(eleman.id)} style={{ display: 'flex', alignItems: 'center', padding: '12px 25px', cursor: 'pointer', transition: '0.2s', backgroundColor: aktifMenu === eleman.id ? `${renkler.vurgu}20` : 'transparent', borderRight: aktifMenu === eleman.id ? `4px solid ${renkler.vurgu}` : '4px solid transparent', color: aktifMenu === eleman.id ? (tema === 'light' ? renkler.vurgu : renkler.yazi) : renkler.yaziPasif }} title={!sidebarAcik ? eleman.isim : ''}>
-                  <span style={{ fontSize: '18px', marginRight: sidebarAcik ? '15px' : '0' }}>{eleman.ikon}</span>
-                  {sidebarAcik && <span style={{ fontSize: '14px', fontWeight: aktifMenu === eleman.id ? '600' : '500' }}>{eleman.isim}</span>}
+              {isSidebarOpen && <div style={{ padding: '0 25px', marginBottom: '10px', fontSize: '11px', color: '#6B7280', fontWeight: 'bold', letterSpacing: '1.5px' }}>{group.title}</div>}
+              {group.items.map(item => (
+                <div key={item.id} onClick={() => setActiveMenu(item.id)} style={{ display: 'flex', alignItems: 'center', padding: '12px 25px', cursor: 'pointer', backgroundColor: activeMenu === item.id ? `${colors.accent}20` : 'transparent', borderRight: activeMenu === item.id ? `4px solid ${colors.accent}` : '4px solid transparent', color: activeMenu === item.id ? (theme === 'light' ? colors.accent : colors.text) : colors.textMuted }}>
+                  <span style={{ fontSize: '18px', marginRight: isSidebarOpen ? '15px' : '0' }}>{item.icon}</span>
+                  {isSidebarOpen && <span style={{ fontSize: '14px', fontWeight: activeMenu === item.id ? '600' : '500' }}>{item.name}</span>}
                 </div>
               ))}
             </div>
           ))}
         </div>
-        
-        {sidebarAcik && (
-          <div style={{ padding: '20px', borderTop: `1px solid ${renkler.acikPanel}`, display: 'flex', alignItems: 'center', gap: '15px', color: '#fff' }}>
-            <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#4B5563', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>👩‍💻</div>
-            <div>
-              <div style={{ fontSize: '14px', fontWeight: 'bold' }}>Müh. Emine</div>
-              <div style={{ fontSize: '11px', color: '#9CA3AF' }}>Sistem Yöneticisi</div>
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* SAĞ TARAF: ANA İÇERİK ALANI */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        
-        <div style={{ height: '80px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 30px', borderBottom: `1px solid ${renkler.acikPanel}`, backgroundColor: renkler.panelBg, boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
+        <div style={{ height: '80px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 30px', borderBottom: `1px solid ${colors.lightPanel}`, backgroundColor: colors.panelBg, boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: '20px', fontWeight: '600' }}>{menuYapisi.flatMap(g => g.elemanlar).find(e => e.id === aktifMenu)?.isim || 'Sayfa'}</h2>
-            <p style={{ margin: '4px 0 0 0', color: renkler.yaziPasif, fontSize: '12px' }}>Aero-Twin Akıllı Kestirimci Bakım Platformu</p>
+            <h2 style={{ margin: 0, fontSize: '20px', fontWeight: '600' }}>{menuStructure.flatMap(g => g.items).find(e => e.id === activeMenu)?.name || 'Page'}</h2>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: `${renkler.iyi}20`, padding: '6px 12px', borderRadius: '20px', border: `1px solid ${renkler.iyi}40` }}>
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: renkler.iyi, animation: 'pulse 1.5s infinite' }}></span>
-              <span style={{ color: renkler.iyi, fontSize: '12px', fontWeight: 'bold', letterSpacing: '1px' }}>CANLI</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: `${colors.healthy}20`, padding: '6px 12px', borderRadius: '20px', border: `1px solid ${colors.healthy}40` }}>
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: colors.healthy, animation: 'pulse 1.5s infinite' }}></span>
+              <span style={{ color: colors.healthy, fontSize: '12px', fontWeight: 'bold', letterSpacing: '1px' }}>LIVE</span>
             </div>
-            <div style={{ color: renkler.yaziPasif, fontSize: '14px', fontWeight: 'bold' }}>{new Date().toLocaleTimeString('tr-TR')}</div>
           </div>
         </div>
 
         <div style={{ flex: 1, padding: '25px 30px', overflowY: 'auto' }}>
-          {aktifMenu === 'gosterge_paneli' && renderGostergePaneli()}
-          {aktifMenu === 'motorlar' && renderMotorlar()}
-          {aktifMenu === 'alarmlar' && renderAlarmlar()}
-          {aktifMenu === 'raporlar' && renderRaporlar()}
-          {aktifMenu === 'bakim_plani' && renderBakimPlani()}
-          {aktifMenu === 'zaman_serileri' && renderZamanSerileri()}
-          {aktifMenu === 'trend_analizi' && renderTrendAnalizi()}
-          {aktifMenu === 'kestirimci_model' && renderKestirimciModel()}
-          {aktifMenu === 'veri_kaynaklari' && renderVeriKaynaklari()}
-          {aktifMenu === 'kullanicilar' && renderKullanicilar()}
-          {aktifMenu === 'ayarlar' && renderAyarlar()}
+          {activeMenu === 'dashboard' && renderDashboard()}
+          {activeMenu === 'engines' && renderEngines()}
+          {activeMenu === 'alerts' && renderAlerts()}
+          {activeMenu === 'reports' && renderReports()}
+          {activeMenu === 'maintenance_plan' && renderMaintenancePlan()}
+          {activeMenu === 'time_series' && renderTimeSeries()}
+          {activeMenu === 'trend_analysis' && renderTrendAnalysis()}
+          {activeMenu === 'predictive_model' && renderPredictiveModel()}
+          {activeMenu === 'users' && renderUsers()}
+          {activeMenu === 'settings' && renderSettings()}
         </div>
       </div>
     </div>
